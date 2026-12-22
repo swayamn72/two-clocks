@@ -1,0 +1,10 @@
+__pycache__/
+.pytest_cache/
+public-inputs.json
+results/local-*.json
+results/t4-run*.json
+two-clocks.zip
+NOTES.md
+kit/*.pdf
+kit/problem-statement.md
+kit/evaluation.md
