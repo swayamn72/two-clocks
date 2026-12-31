@@ -125,3 +125,34 @@ def test_save_is_atomic_on_error(tmp_path):
         validate.save({"bad": float("nan")}, out)
     assert json.loads(out.read_text()) == {"saved": True}
     assert list(tmp_path.iterdir()) == [out]
+
+
+def test_viewer_uses_individual_trials(data):
+    from experiments.view_trace import view_data
+    view = view_data(data)
+    for family, runs in view["workloads"].items():
+        assert len(runs) == 3
+        for i, variants in enumerate(runs):
+            for name in validate.VARIANTS:
+                trial = data["workloads"][family][name]["trials"][i]
+                rows = variants[name]["rows"]
+                for row in rows:
+                    times = trial["commit_ms"][row["id"]]
+                    pos = row["token"]
+                    assert row["gap"] == times[pos] - times[pos - 1]
+                    assert row["ttft"] == times[0] - trial["scheduled_arrival_ms"][row["id"]]
+                scores = variants[name]["scores"]
+                assert max(r["ttft"] for r in rows) == scores["p95_ttft_ms"]
+                if family == "pressure":
+                    assert max(r["gap"] for r in rows if r["steady"]) == scores["p95_worst_gap_ms"]
+
+
+def test_preflight_reports_multiple_blockers(tmp_path, data):
+    from experiments.preflight import check_files
+    data.pop("engine_sha256", None)
+    validate.save(data, tmp_path / "results/practice.json")
+    issues = check_files(tmp_path)
+    assert "Missing report.pdf" in issues
+    assert any("stale" in problem for problem in issues)
+    (tmp_path / "report.pdf").write_text("not a PDF")
+    assert any("PDF header" in problem for problem in check_files(tmp_path))

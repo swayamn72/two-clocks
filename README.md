@@ -63,6 +63,14 @@ Use `--trials 1 --out results/local-test.json` for a diagnostic on another CUDA 
   to inspect older data without matching source hashes.
 - `python -m experiments.readme_results` rebuilds this table and timeline.
 
+### Explore the raw timestamps
+
+Run `python -m experiments.view_trace` and open `two-clocks.html` locally. The
+offline viewer compares all three variants on one time scale. Choose a trial
+and select a request to inspect both timestamps around its longest pause.
+The initial selection identifies the request that sets the public p95 for that
+trial. The viewer also accepts a path to a downloaded practice JSON file.
+
 ## Design
 
 ### One scheduling cycle
@@ -125,3 +133,11 @@ python -m experiments.simulate               # fixed-cost scheduling simulation
 
 Install pytest separately to run the tests. The adapter itself needs only the supplied
 T4 environment. Simulated timings and single-trial checks are diagnostics.
+
+## Submission check
+
+Run `python -m experiments.preflight` in the Git checkout after committing the
+measurements, regenerated README and timeline, and team-written `report.pdf`.
+It checks required paths, the PDF header, raw evidence, source hashes and the
+working tree. A successful check prints the full local SHA. Check report content,
+page count and public visibility separately.

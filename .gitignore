@@ -4,6 +4,7 @@ public-inputs.json
 results/local-*.json
 results/t4-run*.json
 two-clocks.zip
+two-clocks.html
 NOTES.md
 kit/*.pdf
 kit/problem-statement.md

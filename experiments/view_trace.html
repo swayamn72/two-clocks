@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Two Clocks | Replay inspector</title>
+<style>
+:root { color-scheme:light dark; --muted:light-dark(#536171,#a9b7c9); --line:light-dark(#dbe2ec,#384458);
+  --accent:light-dark(#1752b7,#8ebcff); --pale:light-dark(#eaf2ff,#142c4b);
+  --gap:light-dark(#b94610,#ffc078); --tick:light-dark(#126961,#5fd1bf) }
+body { font:15px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums; margin:auto;
+  max-width:1080px; padding:clamp(12px,4vw,48px); color:light-dark(#162437,#e7edf6); background:light-dark(#fff,#111926) }
+h1,h2,p { margin:0 }
+h1 { font-size:clamp(26px,4vw,40px); letter-spacing:-.04em }
+h2 { font-size:19px; margin:20px 0 3px }
+header,nav,.row,.meta { display:flex; align-items:center; flex-wrap:wrap; gap:12px }
+header,.meta { justify-content:space-between }
+p,small,.meta,.axis { color:var(--muted) }
+small { display:block; margin:2px 0 }
+#status { color:var(--gap); font-weight:600 }
+#status.current { color:var(--tick) }
+select,button { font:inherit; color:inherit; cursor:pointer }
+select { background:Canvas; padding:8px 12px; border:1px solid var(--line); border-radius:6px }
+.compare { display:grid; grid-template-columns:repeat(3,1fr); margin:20px 0 8px; gap:8px }
+.compare button { text-align:left; padding:12px 16px; border-radius:8px; background:none; border:1px solid var(--line) }
+.compare button[aria-pressed=true],.row[aria-pressed=true] { background:var(--pale); color:var(--accent); border-color:var(--accent) }
+b { font-size:clamp(19px,3vw,28px); display:block; letter-spacing:-.03em }
+.legend { display:inline-flex; gap:16px; font-size:13px; flex-wrap:wrap }
+.legend span::before { content:""; display:inline-block; width:17px; height:3px; vertical-align:middle; margin-right:5px; background:var(--muted) }
+.legend .commit::before { width:2px; height:14px; background:var(--tick) }
+.legend .long::before { background:var(--gap) }
+#chart { margin-top:8px }
+.row { width:100%; border:0; border-bottom:1px solid var(--line); background:none;
+  padding:5px 8px; flex-wrap:nowrap; text-align:left; min-height:34px }
+button.row:hover { background:var(--pale) }
+.key { width:39px; font-weight:600 }
+.value { min-width:76px; text-align:right; font-size:13px }
+.axis { font-size:12px }
+.track { flex:1; align-self:center; position:relative; height:19px; display:flex;
+  align-items:center; justify-content:space-between; min-width:0 }
+.track i { position:absolute; background:var(--tick); height:14px; width:1.6px; transform:translateX(-50%) }
+.track .wait,.track .pause { height:3px; background:var(--muted); opacity:.6; transform:none }
+.track .pause { background:var(--gap); opacity:1 }
+.track .grid { width:1px; height:28px; background:var(--line) }
+#detail { margin-top:18px; padding:12px 16px; border-left:3px solid var(--gap); background:light-dark(#fff7f0,#30231c) }
+#detail h2 { margin:0 0 5px }
+footer { font-size:13px; color:var(--muted); margin-top:15px }
+@media(max-width:600px) {
+  .compare { gap:4px } .compare button { padding:8px 5px; font-size:13px }
+  .compare small { font-size:11px } b { font-size:17px }
+  .row { padding:6px 2px; gap:6px; min-height:43px } .key { width:28px } .value { min-width:54px; font-size:11px }
+  .axis .track span:nth-child(even) { display:none } .meta { gap:4px }
+}
+</style>
+<header>
+  <div><h1>Two Clocks</h1><p id="status"></p></div>
+  <nav aria-label="Trace selection">
+    <select id="family" aria-label="Workload"><option value="pressure">Streaming Pressure</option><option value="burst">Burst</option></select>
+    <select id="trial" aria-label="Trial"><option value="0">Trial 1</option><option value="1">Trial 2</option><option value="2">Trial 3</option></select>
+  </nav>
+</header>
+<main>
+  <h2 id="metric"></h2>
+  <p>Choose a variant to inspect its commits. Each value is from the selected trial.</p>
+  <div class="compare" id="variants" role="group" aria-label="Engine variant"></div>
+  <div class="meta"><h2 id="heading">Token arrivals</h2>
+    <div class="legend"><span>First-token wait</span><span class="commit">Commit</span><span class="long">Longest pause</span></div>
+  </div>
+  <div id="chart" role="group" aria-label="Select a request"></div>
+  <section id="detail" aria-live="polite"></section>
+</main>
+<footer id="footer"></footer>
+<script>
+const data = /* DATA */;
+const get = id => document.getElementById(id);
+const ms = x => Math.round(x).toLocaleString("en-US") + " ms";
+const names = {baseline:"Baseline", ablation:"Ablation", optimized:"Optimized"};
+let variant = "optimized", selected;
+get("status").textContent = [data.current ? "Source hashes match" : "Historical run", data.gpu, "Public practice"].join("  ·  ");
+if (data.current) get("status").className = "current";
+
+function draw() {
+  const pressure = get("family").value === "pressure";
+  const trial = data.workloads[get("family").value][Number(get("trial").value)];
+  const run = trial[variant];
+  const key = pressure ? "p95_worst_gap_ms" : "p95_ttft_ms";
+  const axisMax = Math.ceil(Math.max(...Object.values(trial).flatMap(v => v.rows.map(r => r.times.at(-1)))) / 4000) * 4000;
+  const pct = t => 100 * t / axisMax + "%";
+  const candidates = run.rows.filter(r => !pressure || r.steady);
+  const field = pressure ? "gap" : "ttft";
+  const focus = selected || candidates.reduce((a,b) => a[field] >= b[field] ? a : b).id;
+  get("metric").textContent = pressure ? "Steady streams · p95 longest pause" : "All requests · p95 time to first token";
+  get("heading").textContent = names[variant] + " token arrivals";
+  get("variants").innerHTML = Object.entries(names).map(([v, name]) =>
+    `<button data-variant="${v}" aria-pressed="${v === variant}">${name}
+      <b>${ms(trial[v].scores[key])}</b><small>${ms(trial[v].scores.makespan_ms)} total</small></button>`).join("");
+  const ticks = [0,1,2,3,4];
+  const axis = ticks.map(i => `<span>${i * axisMax / 4000}s</span>`).join("");
+  const grid = ticks.map(i => `<i class="grid" style="left:${i * 25}%"></i>`).join("");
+  get("chart").innerHTML = `<div class="row axis"><span class="key">ID</span><div class="track">${axis}</div>
+    <span class="value">First wait</span><span class="value">Max gap</span></div>` + run.rows.map(r => {
+    const marks = r.times.map(t => `<i style="left:${pct(t)}"></i>`).join("");
+    const pause = r.token ? `<i class="pause" style="left:${pct(r.times[r.token-1])};width:${pct(r.gap)}"></i>` : "";
+    return `<button class="row" data-id="${r.id}" aria-pressed="${focus === r.id}">
+      <span class="key">${r.id}</span><span class="track" aria-hidden="true">${grid}
+      <i class="wait" style="left:${pct(r.at)};width:${pct(r.ttft)}"></i>${pause}${marks}</span>
+      <span class="value">${ms(r.ttft)}</span><span class="value">${ms(r.gap)}</span></button>`;
+  }).join("");
+  const r = run.rows.find(row => row.id === focus);
+  const role = pressure ? (r.steady ? "Steady stream" : "Delayed request") : "Burst request";
+  get("detail").innerHTML = `<h2>${r.id} · ${role} · ${r.prompt} in / ${r.times.length} out</h2>
+    <p>Released at ${ms(r.at)} · First commit at ${ms(r.times[0])} · Last commit at ${ms(r.times.at(-1))}</p>
+    Longest pause <strong>${r.gap.toFixed(2)} ms</strong> between tokens ${r.token} and ${r.token + 1}
+    (${r.times[r.token-1].toFixed(2)} to ${r.times[r.token].toFixed(2)} ms).`;
+  get("footer").textContent = "Peak allocation " + run.peak.toFixed(1) + " MiB. " +
+    (pressure ? "Only s0–s3 count toward the steady-stream gap. Each variant triggers its own delayed arrivals. " : "") +
+    "The time scale is shared across variants. All request outputs match the saved baseline.";
+}
+get("trial").onchange = draw;
+get("family").onchange = () => { selected = undefined; draw(); };
+get("variants").onclick = e => {
+  const button = e.target.closest("button");
+  if (!button) return;
+  variant = button.dataset.variant;
+  draw();
+  get("variants").querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+};
+get("chart").onclick = e => {
+  const button = e.target.closest("button");
+  if (!button) return;
+  selected = button.dataset.id;
+  draw();
+  get("chart").querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+};
+draw();
+</script>
+</html>
