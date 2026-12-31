@@ -22,7 +22,7 @@ class S:
 def run(policy, trace, pressure, chunk_ms, decode_ms):
     wait = sorted((r for r in trace if not pressure or r["steady"]), key=lambda r: r["at"])
     held = [r for r in trace if pressure and not r["steady"]]
-    t, n, queue, active, done = 0.0, 0, [], [], []
+    t, n, forwards, queue, active, done = 0.0, 0, 0, [], [], []
     at = {id(r): r["at"] for r in wait}
     while wait or queue or active:
         while wait and at[id(wait[0])] <= t:
@@ -36,7 +36,8 @@ def run(policy, trace, pressure, chunk_ms, decode_ms):
             continue
         prefill = s.prefill_left > 0
         t += chunk_ms if prefill else decode_ms
-        s.last_launch = t
+        forwards += 1
+        s.last_launch = forwards
         if prefill:
             s.prefill_left -= 1
         if s.prefill_left == 0:

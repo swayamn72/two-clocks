@@ -85,6 +85,32 @@ def test_prefix_reuse(ctx):
         check(ctx, [req(i, p, 3) for i, p in enumerate(prompts)])
 
 
+def test_inner_chunk_rerun_counts_only_saved_work(ctx):
+    # Reuse the first chunk, rerun the second for logits, then reuse both.
+    base = [3] * 384
+    engine = check(ctx, [req(0, base, 2), req(1, base[:256], 2), req(2, base[:256], 2)])
+    assert engine.counters["prefill_chunks"] == 4
+    assert engine.counters["inner_chunk_reruns"] == 1
+    assert engine.counters["reused_chunks"] == 3
+    assert sum(kind == "reuse" for _, kind, _ in engine.trace) == 3
+
+
+@pytest.mark.parametrize("variant", ["optimized", "ablation"])
+def test_full_queue_with_odd_tails_and_shared_prefixes(ctx, variant):
+    base = [(19 * i + 5) % 97 for i in range(768)]
+    fixture = []
+    for i in range(24):
+        prompt = base[:[1, 127, 128, 129, 255, 256, 767, 768][i % 8]]
+        if i >= 16:
+            prompt[-1] = (prompt[-1] + 1) % 97
+        fixture.append(req(i, prompt, 64 if i == 7 else 1 + i % 4))
+    engine = check(ctx, fixture, variant)
+    assert engine.admissions == 24 and not engine.active and not engine.queue
+    assert not engine.inflight
+    chunks = sum((len(r["prompt_ids"]) + 127) // 128 for r in fixture)
+    assert engine.counters["prefill_chunks"] + engine.counters["reused_chunks"] == chunks
+
+
 def test_pressure_trace(ctx):
     rng = random.Random(3)
     mk = lambda n: [rng.randrange(97) for _ in range(n)]
@@ -93,6 +119,17 @@ def test_pressure_trace(ctx):
     check(ctx, fixture, pressure=True)
     assert all(v["token_ids"] == expected(ctx, r) for r, v in
                zip(fixture, replay(BaselineEngine(ctx), fixture, True).values()))
+
+
+def test_live_gap_uses_steady_commits_even_with_reuse(capsys):
+    from experiments.live_check import show_gap
+    trace = [req(0, [1], 2, steady=True), req(1, [2], 2)]
+    engine = SimpleNamespace(trace=[(1, "reuse", "r0"), (2, "prefill", "r1"),
+                                    (3, "decode", "r0"), (4, "decode", "r1")])
+    show_gap(engine, trace, {"r0": {"commit_ms": [10, 14]}, "r1": {"commit_ms": [12, 50]}})
+    out = capsys.readouterr().out
+    assert "r0 tokens 1 -> 2" in out and "4.00 ms" in out
+    assert "Launches 1 through 3" in out and "prefill r1" in out
 
 
 def test_state_is_fresh(ctx):
@@ -128,6 +165,29 @@ def test_policy_finishes_everything(policy):
     assert all(s.tokens_left == 0 and s.prefill_left == 0 for s in streams)
 
 
+def test_unprotected_streams_are_not_starved():
+    def worst_wait(patience):
+        policy = TwoClockPolicy(patience=patience)
+        streams = [Fake(i, 0, 400) for i in range(6)] + [Fake(i, 300, 1) for i in (6, 7)]
+        worst, guarded_wait = 0, 0
+        for t in range(1, 601):
+            s = policy.choose(streams, 0)
+            if s.prefill_left:
+                s.prefill_left -= 1
+            else:
+                wait = t - s.last_launch
+                if s.admitted < 4:
+                    guarded_wait = max(guarded_wait, wait)
+                s.tokens_left -= 1
+                s.last_launch = t
+            worst = max(worst, *(t - x.last_launch for x in streams[4:6]))
+        return worst, guarded_wait
+    capped, guarded = worst_wait(48)
+    starved, guarded_before = worst_wait(10**9)
+    assert starved > 400 and capped <= 48 + 2 * 6      # two streams, one slot per cycle
+    assert guarded == guarded_before                   # protected streams pay nothing
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
 def test_graph_replay_on_gpu():
     from twoclocks.graphs import GraphForward
@@ -135,7 +195,7 @@ def test_graph_replay_on_gpu():
     cfg = Qwen2Config(vocab_size=97, hidden_size=48, intermediate_size=64, num_hidden_layers=2,
                       num_attention_heads=4, num_key_value_heads=2, max_position_embeddings=1024)
     model = Qwen2ForCausalLM(cfg).to("cuda", torch.float16).eval()
-    gpu = SimpleNamespace(target=model, device="cuda", eos_id=0, max_active=8)
+    gpu = SimpleNamespace(target=model, device=model.device, eos_id=0, max_active=8)
     forward = forward_for(model)
     assert type(forward) is GraphForward
     rng = random.Random(2)

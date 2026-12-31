@@ -17,6 +17,7 @@ def forward_for(model, graphs=True):
     if key not in _FORWARDS:
         forward = FastForward(model)
         if not matches_stock(forward):
+            print("Using StockForward: eager logits or KV differ from the target")
             forward = StockForward(model)
         elif graphs and model.device.type == "cuda":
             try:
@@ -92,15 +93,17 @@ class TwoClocksEngine:
     def __init__(self, context, policy=None, prefix_cache=True, depth=2, graphs=True):
         self.forward = forward_for(context.target, graphs)
         self.device = context.device
+        self.cuda = torch.device(self.device).type == "cuda"
         self.max_active = context.max_active
         self.policy = policy or TwoClockPolicy()
         self.depth = depth          # launched forwards the host may run ahead by
         self.queue, self.active = deque(), []
         self.inflight = deque()     # (event, stream or None, host token)
         self.admissions = self.clock = 0
-        free = torch.cuda.mem_get_info()[0] if self.device == "cuda" else 2**32
+        free = torch.cuda.mem_get_info(self.device)[0] if self.cuda else 2**32
         self.prefix = PrefixCache(free // 4) if prefix_cache else None
-        self.counters = dict(prefill_chunks=0, decodes=0, reused_chunks=0, host_waits=0)
+        self.counters = dict(prefill_chunks=0, decodes=0, reused_chunks=0,
+                             inner_chunk_reruns=0, host_waits=0)
         self.trace = []             # (clock, kind, request id) per launch
 
     @torch.inference_mode()
@@ -127,21 +130,22 @@ class TwoClocksEngine:
             hit = self.prefix.get(s.key, chunk) if self.prefix and (s.filled == 0 or s.key) else None
             if hit is None:
                 break
-            parent = s.key
-            s.key, donor, token = hit
+            key, donor, token = hit
+            # An inner chunk has KV but no logits. If it ends this prompt,
+            # recompute it directly, without copying KV that we'd overwrite.
+            if end == len(s.prompt) and token is None:
+                self.counters["inner_chunk_reruns"] += 1
+                break
+            s.key = key
             s.kv[..., s.filled:end, :].copy_(donor[..., s.filled:end, :])
             s.filled = end
             self.counters["reused_chunks"] += 1
             self.trace.append((self.clock, "reuse", s.id))
             if not s.prefill_left:
-                if token is None:   # stored as an inner chunk: rerun it for its logits
-                    s.filled -= len(chunk)
-                    s.key = parent
-                    break
                 self._launch_token(s, token)
                 return
         ids = torch.tensor([chunk])
-        if self.device == "cuda":       # a pageable copy would block until the GPU is idle
+        if self.cuda:       # a pageable copy would block until the GPU is idle
             ids = ids.pin_memory().to(self.device, non_blocking=True)
         token = self.forward.prefill(ids, s.kv, s.filled, end == len(s.prompt))
         s.filled = end
@@ -171,7 +175,7 @@ class TwoClocksEngine:
 
     def _track(self, stream, host):
         event = None
-        if self.device == "cuda":
+        if self.cuda:
             event = torch.cuda.Event()
             event.record()
         self.inflight.append((event, stream, host))

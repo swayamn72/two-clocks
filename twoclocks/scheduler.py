@@ -4,7 +4,7 @@ drive exactly the code that the engine runs.
 A policy sees streams with these fields:
   prefill_left   prompt chunks still to run (0 once decoding)
   tokens_left    output tokens still to launch
-  last_launch    logical time of the stream's latest decode launch
+  last_launch    number of the forward that launched the stream's latest token
   admitted       admission sequence number
 and returns the stream that gets the next forward.
 """
@@ -26,17 +26,29 @@ class TwoClockPolicy:
 
     When requests are queued behind a full active set, a slot is worth more
     than a new token, so spare decode goes to the stream closest to finishing.
+
+    A decoding stream outside the protected set that got no token for `patience`
+    forwards takes the next spare slot, ahead of prefill. It replaces a background
+    forward, so the pause of the protected streams does not grow.
     """
 
     CHUNK_COST = 1.4            # one prefill chunk in decodes, measured on a T4
 
-    def __init__(self, protected=4, quiet=5.5, busy=6.9, crowd=7, shortest_first=True):
+    def __init__(self, protected=4, quiet=5.5, busy=6.9, crowd=7, shortest_first=True,
+                 patience=48):
         self.shortest_first = shortest_first
         self.protected, self.quiet, self.busy, self.crowd = protected, quiet, busy, crowd
+        self.patience = patience
+        self.now = 0            # forwards chosen so far, the clock of last_launch
         self.cycle = []
         self.spare = 0
 
     def choose(self, streams, queued):
+        s = self._next(streams, queued)
+        self.now += s is not None
+        return s
+
+    def _next(self, streams, queued):
         while True:
             while self.cycle:
                 s = self.cycle.pop(0)
@@ -58,6 +70,10 @@ class TwoClockPolicy:
             self.spare = max(1, int((budget - len(self.guarded)) / self.CHUNK_COST + 1e-6))
 
     def _background(self, streams, queued):
+        overdue = [s for s in streams if s.prefill_left == 0 and s.tokens_left > 0
+                   and s not in self.guarded and self.now - s.last_launch >= self.patience]
+        if overdue:
+            return min(overdue, key=lambda s: (s.last_launch, s.admitted))
         prefill = [s for s in streams if s.prefill_left]
         if prefill:
             if queued and self.shortest_first:      # a short prompt frees its slot sooner

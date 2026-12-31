@@ -8,7 +8,7 @@ import random
 
 from practice.common import load_context, load_inputs
 from practice.reference import BaselineEngine, oracle
-from practice.replay import WARMUP, metrics, replay
+from practice.replay import WARMUP, latency_points, metrics, replay
 from submission import make_engine
 
 
@@ -35,7 +35,7 @@ def make_trace(rng, texts, pressure, vocab=151_643):
     for i in range(count):
         steady = pressure and i < 4
         n = rng.choice([64, 128, 256, rng.randint(1, 768)]) if steady else length()
-        r = dict(request_id=f"q{i}", arrival_ms=0 if steady or i == 4 else rng.randint(0, span),
+        r = dict(request_id=f"q{i}", arrival_ms=0 if steady or (pressure and i == 4) else rng.randint(0, span),
                  prompt_ids=prompt(n), output_tokens=rng.randint(12, 64) if steady else rng.randint(1, 64))
         if pressure:
             r["steady"] = steady
@@ -63,7 +63,7 @@ def main():
             opt = metrics(replay(engine, trace, pressure), trace, expected)
             guards = opt["makespan_ms"] <= 1.25 * base["makespan_ms"] and (
                 not pressure or opt["p95_ttft_ms"] <= 1.25 * base["p95_ttft_ms"])
-            points = 20 * min(1, base[key] / (2 * opt[key])) if guards and opt["exact"] == 1 else 0
+            points = latency_points(base, opt, pressure)
             total += points
             print(f"{family:8} n={len(trace):2} exact={opt['exact']:.3f} guards={'ok' if guards else 'FAIL'} "
                   f"{key} {base[key]:.0f} -> {opt[key]:.0f} makespan {base['makespan_ms']:.0f} -> "

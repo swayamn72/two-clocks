@@ -1,5 +1,6 @@
 """Practice replay driver and the metrics from the scoring rules."""
 import math
+import statistics
 import time
 
 WARMUP = [
@@ -21,7 +22,12 @@ def replay(engine, fixture, pressure=False):
     pending.sort(key=lambda r: (r["arrival_ms"], order[r["request_id"]]))
     records, live, per_step = {}, set(), {}
     start = time.perf_counter()
-    now = lambda: (time.perf_counter() - start) * 1000
+
+    def now():
+        elapsed = (time.perf_counter() - start) * 1000
+        if elapsed > LIMIT_MS:
+            raise TimeoutError("90 s replay limit")
+        return elapsed
 
     def emit(rid, token):
         t = now()
@@ -46,8 +52,6 @@ def replay(engine, fixture, pressure=False):
 
     while pending or live:
         t = now()
-        if t > LIMIT_MS:
-            raise TimeoutError("90 s replay limit")
         due = []
         while pending and pending[0]["arrival_ms"] <= t:
             r = pending.pop(0)
@@ -61,11 +65,30 @@ def replay(engine, fixture, pressure=False):
             continue
         per_step.clear()
         engine.step(due, emit)
+    now()  # The last step must also return before the deadline.
+    if held:
+        raise ValueError("pressure trigger never fired")
     return records
 
 
 def p95(values):
     return sorted(values)[math.ceil(0.95 * len(values)) - 1]
+
+
+def summarize(scores):
+    """Timing medians and the worst exactness across trials."""
+    return {key: (min if key == "exact" else statistics.median)(s[key] for s in scores)
+            for key in scores[0]}
+
+
+def latency_points(base, opt, pressure):
+    """Practice diagnostic for one trace using the published latency formula."""
+    if base["exact"] != 1:
+        raise ValueError("invalid baseline comparison")
+    eligible = (opt["exact"] == 1 and opt["makespan_ms"] <= 1.25 * base["makespan_ms"]
+                and (not pressure or opt["p95_ttft_ms"] <= 1.25 * base["p95_ttft_ms"]))
+    key = "p95_worst_gap_ms" if pressure else "p95_ttft_ms"
+    return 20 * min(1, base[key] / (2 * max(0.001, opt[key]))) if eligible else 0.0
 
 
 def metrics(records, fixture, expected):
