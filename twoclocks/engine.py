@@ -5,7 +5,7 @@ import torch
 
 from .forward import CHUNK, FastForward, StockForward, matches_stock
 from .graphs import GraphForward
-from .scheduler import ReferencePolicy, TwoClockPolicy
+from .scheduler import AdmissionQueue, ReferencePolicy, TwoClockPolicy
 
 _FORWARDS = {}  # weight views, tables and compiled graphs; no request state
 
@@ -97,21 +97,28 @@ class TwoClocksEngine:
         self.max_active = context.max_active
         self.policy = policy or TwoClockPolicy()
         self.depth = depth          # launched forwards the host may run ahead by
-        self.queue, self.active = deque(), []
+        self.queue = AdmissionQueue(self.max_active, self.policy.prefer_short)
+        self.active = []
         self.inflight = deque()     # (event, stream or None, host token)
-        self.admissions = self.clock = 0
+        self.clock = 0
         free = torch.cuda.mem_get_info(self.device)[0] if self.cuda else 2**32
         self.prefix = PrefixCache(free // 4) if prefix_cache else None
         self.counters = dict(prefill_chunks=0, decodes=0, reused_chunks=0,
-                             inner_chunk_reruns=0, host_waits=0)
+                             inner_chunk_reruns=0, admission_bypasses=0, host_waits=0)
         self.trace = []             # (clock, kind, request id) per launch
+
+    @property
+    def admissions(self):
+        return self.queue.admitted
 
     @torch.inference_mode()
     def step(self, arrivals, emit):
-        self.queue.extend(arrivals)
+        for r in arrivals:
+            self.queue.push(r, -(-len(r["prompt_ids"]) // CHUNK), r["output_tokens"])
         while self.queue and len(self.active) < self.max_active:
-            self.active.append(Stream(self.queue.popleft(), self.admissions))
-            self.admissions += 1
+            request = self.queue.pop(self.max_active - len(self.active))
+            self.active.append(Stream(request, self.admissions - 1))
+            self.counters["admission_bypasses"] = self.queue.bypasses
         stream = self.policy.choose(self.active, len(self.queue))
         if stream is not None:
             self.clock += 1

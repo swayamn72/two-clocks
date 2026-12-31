@@ -10,6 +10,41 @@ and returns the stream that gets the next forward.
 """
 
 
+class AdmissionQueue:
+    """Bounded shortest-job preference, using only work already released.
+
+    Keep FIFO when everyone fits. With a backlog, only bypass the oldest
+    request for a job at most half its estimated size. After one capacity's
+    worth of admissions since enqueue, an item at the head cannot be bypassed.
+    """
+
+    def __init__(self, capacity, prefer_short=True):
+        self.capacity = capacity
+        self.prefer_short = prefer_short
+        self.pending = []
+        self.admitted = self.bypasses = 0
+
+    def __len__(self):
+        return len(self.pending)
+
+    def push(self, request, chunks, tokens):
+        # The final prefill produces token one. No decode is needed for it.
+        cost = chunks * TwoClockPolicy.CHUNK_COST + tokens - 1
+        self.pending.append((cost, self.admitted, request))
+
+    def pop(self, free_slots):
+        head_cost, since, _ = self.pending[0]
+        index = 0
+        if (self.prefer_short and len(self.pending) > free_slots
+                and self.admitted - since < self.capacity):
+            best = min(range(len(self.pending)), key=lambda i: self.pending[i][0])
+            if 2 * self.pending[best][0] <= head_cost:
+                index = best
+                self.bypasses += 1
+        self.admitted += 1
+        return self.pending.pop(index)[2]
+
+
 class TwoClockPolicy:
     """Alternate between two clocks.
 
@@ -17,8 +52,7 @@ class TwoClockPolicy:
     token per cycle, so the pause between their tokens is bounded by one cycle.
     First-token clock: the rest of the cycle is background forwards. They go to
     prefill first: the oldest prompt, or the shortest remaining one while
-    requests are queued. Streams outside the protected set decode only when no
-    prefill is waiting.
+    requests are queued. An overdue decoder can take a background slot.
 
     A cycle has a cost budget, in units of one decode. The fewer streams are
     decoding, the more prefill fits in it. The budget is larger when at least
@@ -35,7 +69,8 @@ class TwoClockPolicy:
     CHUNK_COST = 1.4            # one prefill chunk in decodes, measured on a T4
 
     def __init__(self, protected=4, quiet=5.5, busy=6.9, crowd=7, shortest_first=True,
-                 patience=48):
+                 patience=48, prefer_short=True):
+        self.prefer_short = prefer_short
         self.shortest_first = shortest_first
         self.protected, self.quiet, self.busy, self.crowd = protected, quiet, busy, crowd
         self.patience = patience
@@ -89,6 +124,8 @@ class TwoClockPolicy:
 
 class ReferencePolicy:
     """The baseline order: every decoder once, then one chunk of the oldest prefill."""
+
+    prefer_short = False
 
     def __init__(self):
         self.cycle = []

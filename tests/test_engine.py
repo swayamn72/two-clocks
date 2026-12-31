@@ -137,6 +137,39 @@ def test_state_is_fresh(ctx):
     assert a.prefix is not b.prefix and not b.prefix.entries
 
 
+@pytest.mark.parametrize("variant", ["optimized", "ablation"])
+def test_id_renaming_and_vocabulary_permutation(ctx, variant):
+    # Same admissions and prefix equalities, unrelated identifiers and contents.
+    from experiments.workloads import requests, shape
+    rows = shape(19, "reversed", False)
+    fixture = requests(rows, 59, vocab=97)
+    for r in fixture:
+        r["output_tokens"] = 1 if r["output_tokens"] <= 32 else 16
+    for i, r in enumerate(fixture):
+        r["request_id"] = f"s{i}"
+    renamed = [dict(r, request_id=f"arbitrary/{99-i}",
+                    prompt_ids=[(t+17) % 97 for t in r["prompt_ids"]])
+               for i, r in enumerate(fixture)]
+
+    def decisions(trace):
+        engine = check(ctx, trace, variant)
+        assert (engine.counters["admission_bypasses"] > 0) == (variant == "optimized")
+        order = {r["request_id"]: i for i, r in enumerate(trace)}
+        return [(t, kind, order[rid]) for t, kind, rid in engine.trace]
+    assert decisions(fixture) == decisions(renamed)
+
+
+def test_actual_pressure_synthetic_unaligned(ctx):
+    from experiments.workloads import requests, shape
+    rows = shape(37, "boundaries", True)
+    for r in rows:
+        r["at"] //= 25
+        r["out"] = min(r["out"], 14)
+    fixture = requests(rows, 120, vocab=97)
+    for variant in ("optimized", "ablation"):
+        check(ctx, fixture, variant, pressure=True)
+
+
 def test_canary_ties_and_eos():
     data = json.loads((Path(__file__).parents[1] / "kit/adapter-canary.json").read_text())
     pick = lambda row: int(FastForward.pick(SimpleNamespace(ids=torch.arange(len(row))),

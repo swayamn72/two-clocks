@@ -9,7 +9,7 @@ import random
 from concurrent.futures import ProcessPoolExecutor
 
 from practice.replay import p95
-from twoclocks.scheduler import ReferencePolicy, TwoClockPolicy
+from twoclocks.scheduler import AdmissionQueue, ReferencePolicy, TwoClockPolicy
 
 
 class S:
@@ -19,23 +19,26 @@ class S:
         self.commits = []
 
 
-def run(policy, trace, pressure, chunk_ms, decode_ms):
+def run(policy, trace, pressure, chunk_ms, decode_ms, *, details=False, tail_ms=None):
     wait = sorted((r for r in trace if not pressure or r["steady"]), key=lambda r: r["at"])
     held = [r for r in trace if pressure and not r["steady"]]
-    t, n, forwards, queue, active, done = 0.0, 0, 0, [], [], []
+    t, forwards, active, done = 0.0, 0, [], []
+    queue = AdmissionQueue(8, policy.prefer_short)
     at = {id(r): r["at"] for r in wait}
     while wait or queue or active:
         while wait and at[id(wait[0])] <= t:
-            queue.append(wait.pop(0))
+            r = wait.pop(0)
+            queue.push(r, -(-r["p"] // 128), r["out"])
         while queue and len(active) < 8:
-            active.append(S(queue.pop(0), n))
-            n += 1
+            r = queue.pop(8 - len(active))
+            active.append(S(r, queue.admitted - 1))
         s = policy.choose(active, len(queue))
         if s is None:
             t = max(t, at[id(wait[0])])
             continue
         prefill = s.prefill_left > 0
-        t += chunk_ms if prefill else decode_ms
+        tail = s.prefill_left == 1 and s.r["p"] % 128 > 1
+        t += tail_ms if tail and tail_ms is not None else (chunk_ms if prefill else decode_ms)
         forwards += 1
         s.last_launch = forwards
         if prefill:
@@ -54,7 +57,12 @@ def run(policy, trace, pressure, chunk_ms, decode_ms):
     ttft = p95([s.commits[0] - at[id(s.r)] for s in done])
     gap = p95([max(b - a for a, b in zip(s.commits, s.commits[1:]))
                for s in done if s.r["steady"]]) if pressure else None
-    return ttft, gap, max(s.commits[-1] for s in done) - min(at.values())
+    makespan = max(s.commits[-1] for s in done) - min(at.values())
+    if details:
+        all_gap = max((b - a for s in done for a, b in zip(s.commits, s.commits[1:])), default=0)
+        return dict(p95_ttft_ms=ttft, p95_worst_gap_ms=gap, makespan_ms=makespan,
+                    max_gap_ms=all_gap, bypasses=queue.bypasses, end_ms=t)
+    return ttft, gap, makespan
 
 
 def random_trace(rng, pressure):

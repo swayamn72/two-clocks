@@ -15,6 +15,8 @@ and uses CUDA graphs between attention calls. The judge entry point is
 <!-- results:begin -->
 Public practice traces on a Tesla T4, from [results/practice.json](results/practice.json).
 
+> **Historical run.** These measurements predate the current engine or benchmark. Rerun on a Colab T4 before attributing them to this revision.
+
 Times are medians of three trials. Memory is the highest peak, and exactness is the lowest request match rate. Speedup compares baseline with optimized.
 
 | Metric | Baseline | Ablation | Optimized | Speedup |
@@ -73,13 +75,15 @@ trial. The viewer also accepts a path to a downloaded practice JSON file.
 
 ### One scheduling cycle
 
-1. Admit requests in arrival order until eight are active. Hold the remainder in a FIFO queue.
+1. Admit up to eight requests. Keep FIFO when everyone fits. Under backlog a job can pass the oldest waiting request only if its estimated work is at most half as large. Once eight other admissions have passed since it arrived, a request at the front can no longer be skipped.
 2. Give each of the four oldest decoding streams one token. With fewer streams, more of the cycle is available for prompt work.
 3. Spend the remaining budget on 128-token chunks. Prefer the oldest prompt, switching to the shortest remaining prompt when the queue is backed up. A decoder outside the protected group becomes eligible for the next spare slot after 48 launches. The longest-waiting eligible decoder goes first.
 4. Commit each token when its device-to-host copy completes. The next decode can use the GPU token while the host catches up.
 
 The scheduler sees only work that has arrived. It uses admission order, remaining work,
-and launch counts. It never sees the steady-stream flag.
+and launch counts. It never sees the steady-stream flag. Admission cost is 1.4 times
+the number of prompt chunks, plus the output budget minus one. The last prompt
+chunk already supplies the first token.
 
 | Implementation | Responsibility |
 | --- | --- |
@@ -121,7 +125,8 @@ and `TwoClocksEngine._commit`. A launch can precede its host commit.
 
 ```bash
 python -m pytest tests -q                    # tiny model on CPU and CUDA when available
-python -m experiments.hidden_like --seed 17  # random traces, one trial per variant
+python -m experiments.hidden_like --seed 769351 --traces 3  # synthetic GPU checks
+python -m experiments.generalize --split holdout           # CPU scheduling study
 python -m experiments.graph_check            # graph build time, bitwise check, speedup
 python -m experiments.check_gpu              # official canary and forward costs
 python -m experiments.batching_numerics      # sensitivity to batching
@@ -131,6 +136,23 @@ python -m experiments.simulate               # fixed-cost scheduling simulation
 
 Install pytest separately to run the tests. The adapter itself needs only the supplied
 T4 environment. Simulated timings and single-trial checks are diagnostics.
+
+### Testing beyond the public workloads
+
+The [synthetic generator](experiments/workloads.py) builds opaque IDs, token sequences
+and release schedules without reading the public prompts. Development used random
+and simultaneous queues. After selecting the admission rule, the
+[held-out simulation](results/generalization.json) paired it with FIFO admission
+under the same scheduler. Six different arrival and length profiles cover 1,200
+traces, each replayed under three cost assumptions.
+
+Mean per-case ratios of p95 first-token time fell by 6.0% on Burst and 5.0% on
+Pressure relative to FIFO. The mean steady-stream gap ratio rose by 0.07%.
+In 95 of 3,600 comparisons first-token latency got over 10% worse. Sparse queues
+were unchanged. The simulation leaves out cache hits, numerical correctness and
+driver overhead. Its assumptions and per-profile regressions are in the JSON.
+Use fresh seeds and new workload profiles for further tuning. These cases are now
+known, and the private suite is unavailable.
 
 ## Submission check
 

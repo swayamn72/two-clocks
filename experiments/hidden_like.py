@@ -1,74 +1,90 @@
-"""Score the engine on random traces drawn from the official evaluation envelope.
+"""Exercise the actual adapter on synthetic requests, without any public prompts.
 
-One trial per trace, official formula, real baseline and oracle on this GPU.
-python -m experiments.hidden_like --traces 3 --seed 1
+python -m experiments.hidden_like --traces 3 --seed 769351 --out results/local-synthetic.json
 """
 import argparse
-import random
+import hashlib
+import json
+from pathlib import Path
 
-from practice.common import load_context, load_inputs
+import torch
+import transformers
+
+from experiments.workloads import HOLDOUT, requests, shape
+from practice.common import REVISION, benchmark_sha256, engine_sha256, load_context
 from practice.reference import BaselineEngine, oracle
 from practice.replay import WARMUP, latency_points, metrics, replay
+from practice.validate import OUTPUT, save
 from submission import make_engine
+from twoclocks.engine import TwoClocksEngine
+from twoclocks.scheduler import TwoClockPolicy
 
 
-def make_trace(rng, texts, pressure, vocab=151_643):
-    """Shared prefixes, near matches, repeats, random IDs and odd lengths."""
-    shared = rng.choice(texts)
+def fixture_for(seed, family, index):
+    profile = HOLDOUT[index % len(HOLDOUT)]
+    key = f"{seed}/gpu/{family}/{index}"
+    rows = shape(key, profile, family == "pressure")
+    return profile, requests(rows, key + "/tokens", reuse=index % 2 == 1)
 
-    def prompt(n):
-        kind = rng.choice(["text", "shared", "near", "random"])
-        if kind == "random":
-            return [rng.randrange(vocab) for _ in range(n)]
-        if kind == "text":
-            t, at = rng.choice(texts), rng.randrange(0, 200)
-            return (t[at:] + t)[:n]
-        out = list(shared[:n])
-        if kind == "near":
-            out[rng.randrange(n)] = rng.randrange(vocab)
-        return out
 
-    length = lambda: rng.choice([rng.randint(1, 768), rng.randint(1, 768), 128, 256, 512, 768])
-    count = rng.randint(5, 24) if pressure else rng.randint(1, 24)
-    span = rng.choice([0, 300, 1500, 5000])
-    trace = []
-    for i in range(count):
-        steady = pressure and i < 4
-        n = rng.choice([64, 128, 256, rng.randint(1, 768)]) if steady else length()
-        r = dict(request_id=f"q{i}", arrival_ms=0 if steady or (pressure and i == 4) else rng.randint(0, span),
-                 prompt_ids=prompt(n), output_tokens=rng.randint(12, 64) if steady else rng.randint(1, 64))
-        if pressure:
-            r["steady"] = steady
-        trace.append(r)
-    return trace
+def compare(ctx, trace, pressure, reverse):
+    expected = {r["request_id"]: oracle(ctx, r) for r in trace}
+    engines = dict(baseline=lambda: BaselineEngine(ctx),
+                   fifo=lambda: TwoClocksEngine(ctx, policy=TwoClockPolicy(prefer_short=False)),
+                   optimized=lambda: make_engine(ctx, "optimized"))
+    order = ["baseline"] + (["optimized", "fifo"] if reverse else ["fifo", "optimized"])
+    scores = {}
+    for name in order:
+        factory = engines[name]
+        replay(factory(), WARMUP)
+        engine = factory()
+        torch.cuda.synchronize()
+        records = replay(engine, trace, pressure)
+        score = metrics(records, trace, expected)
+        if score["exact"] != 1:
+            rid = next(k for k, rec in records.items() if rec["token_ids"] != expected[k])
+            raise RuntimeError(f"{name} differs from isolated oracle on {rid}")
+        if name != "baseline":
+            score["latency_points"] = latency_points(scores["baseline"], score, pressure)
+        score["forward"] = type(engine.forward).__name__
+        score["counters"] = getattr(engine, "counters", None)
+        scores[name] = score
+        del engine
+    return scores
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--traces", type=int, default=3)
-    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--traces", type=int, default=3, help="number per family")
+    ap.add_argument("--seed", type=int, default=769351)
+    ap.add_argument("--out", type=Path)
     a = ap.parse_args()
-    ctx, rng = load_context(), random.Random(a.seed)
-    texts = [r["prompt_ids"] for r in load_inputs()["pressure"] if len(r["prompt_ids"]) == 768]
-    for v in ("baseline", "optimized"):
-        replay(BaselineEngine(ctx) if v == "baseline" else make_engine(ctx, v), WARMUP)
+    if a.traces < 1:
+        ap.error("provide at least one trace per family")
+    if a.out and a.out.resolve() == OUTPUT.resolve():
+        ap.error("synthetic runs must be saved separately from public evidence")
+    ctx = load_context()
+    result = dict(seed=a.seed, trials_per_variant=1, engine_sha256=engine_sha256(),
+                  benchmark_sha256=benchmark_sha256(),
+                  environment=dict(gpu=torch.cuda.get_device_name(0), torch=torch.__version__,
+                                   transformers=transformers.__version__, target_revision=REVISION),
+                  cases=[])
     for family in ("burst", "pressure"):
-        pressure, total = family == "pressure", 0
+        pressure = family == "pressure"
         key = "p95_worst_gap_ms" if pressure else "p95_ttft_ms"
         for i in range(a.traces):
-            trace = make_trace(rng, texts, pressure)
-            expected = {r["request_id"]: oracle(ctx, r) for r in trace}
-            base = metrics(replay(BaselineEngine(ctx), trace, pressure), trace, expected)
-            engine = make_engine(ctx, "optimized")
-            opt = metrics(replay(engine, trace, pressure), trace, expected)
-            guards = opt["makespan_ms"] <= 1.25 * base["makespan_ms"] and (
-                not pressure or opt["p95_ttft_ms"] <= 1.25 * base["p95_ttft_ms"])
-            points = latency_points(base, opt, pressure)
-            total += points
-            print(f"{family:8} n={len(trace):2} exact={opt['exact']:.3f} guards={'ok' if guards else 'FAIL'} "
-                  f"{key} {base[key]:.0f} -> {opt[key]:.0f} makespan {base['makespan_ms']:.0f} -> "
-                  f"{opt['makespan_ms']:.0f} reused={engine.counters['reused_chunks']} points={points:.1f}", flush=True)
-        print(f"{family} average {total / a.traces:.2f} / 20", flush=True)
+            profile, trace = fixture_for(a.seed, family, i)
+            print(f"{family} {i} {profile} n={len(trace)}", flush=True)
+            scores = compare(ctx, trace, pressure, reverse=len(result["cases"]) % 2 == 1)
+            digest = hashlib.sha256(json.dumps(trace, sort_keys=True).encode()).hexdigest()
+            result["cases"].append(dict(family=family, index=i, profile=profile, requests=len(trace),
+                                        tokens=sum(r["output_tokens"] for r in trace),
+                                        trace_sha256=digest, scores=scores))
+            if a.out:
+                save(result, a.out)
+            print("  exact", {k: round(v[key], 1) for k, v in scores.items()},
+                  "bypasses", scores["optimized"]["counters"]["admission_bypasses"], flush=True)
+    print("All synthetic outputs matched the oracle. One trial per variant.", flush=True)
 
 
 if __name__ == "__main__":
