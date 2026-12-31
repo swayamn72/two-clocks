@@ -63,3 +63,28 @@ def test_admission_never_reads_request_metadata():
     for payload in objects:
         q.push(payload, rng.randint(1, 6), rng.randint(1, 64))
     assert {q.pop(1) for _ in objects} == set(objects)
+
+
+def test_simulation_is_paired_and_identical_when_everything_fits():
+    from experiments.generalize import COSTS, compare
+    for pressure in (False, True):
+        for seed in range(10):
+            jobs = shape(seed, "sparse", pressure)
+            for costs in COSTS.values():
+                stats = compare(jobs, pressure, costs)
+                assert not stats["changed"]
+                assert stats["makespan"] == stats["ttft"] == stats["all_gap"] == 1
+                if pressure:
+                    assert stats["gap"] == 1
+
+
+def test_sensitivity_changes_only_cohort_and_release():
+    from experiments.sensitivity import trace
+    for seed in range(10):
+        shape_only = lambda jobs: [(j["p"], j["out"]) for j in jobs]
+        normal = trace(seed, 4)
+        for n in range(2, 7):
+            jobs = trace(seed, n)
+            assert sum(r["steady"] for r in jobs) == n
+            assert shape_only(jobs) == shape_only(normal)
+            assert any(r["at"] == 0 and not r["steady"] for r in jobs)

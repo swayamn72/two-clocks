@@ -15,17 +15,15 @@ and uses CUDA graphs between attention calls. The judge entry point is
 <!-- results:begin -->
 Public practice traces on a Tesla T4, from [results/practice.json](results/practice.json).
 
-> **Historical run.** These measurements predate the current engine or benchmark. Rerun on a Colab T4 before attributing them to this revision.
-
 Times are medians of three trials. Memory is the highest peak, and exactness is the lowest request match rate. Speedup compares baseline with optimized.
 
 | Metric | Baseline | Ablation | Optimized | Speedup |
 | --- | ---: | ---: | ---: | ---: |
-| Burst p95 time to first token | 8,212 ms | 4,484 ms | 3,162 ms | 2.60x |
-| Burst makespan | 11,569 ms | 6,719 ms | 6,654 ms | 1.74x |
-| Pressure p95 worst token gap | 401 ms | 190 ms | 165 ms | 2.43x |
-| Pressure p95 time to first token | 12,096 ms | 7,114 ms | 7,063 ms | 1.71x |
-| Pressure makespan | 13,475 ms | 8,231 ms | 8,549 ms | 1.58x |
+| Burst p95 time to first token | 8,115 ms | 4,385 ms | 3,014 ms | 2.69x |
+| Burst makespan | 11,320 ms | 6,593 ms | 6,400 ms | 1.77x |
+| Pressure p95 worst token gap | 405 ms | 199 ms | 149 ms | 2.72x |
+| Pressure p95 time to first token | 11,744 ms | 7,287 ms | 6,625 ms | 1.77x |
+| Pressure makespan | 13,095 ms | 8,429 ms | 8,042 ms | 1.63x |
 | Burst peak allocated memory | 3,071.0 MiB | 3,089.4 MiB | 3,089.7 MiB | |
 | Burst exact requests | 100% | 100% | 100% | |
 | Pressure peak allocated memory | 3,084.4 MiB | 3,174.2 MiB | 3,174.2 MiB | |
@@ -153,6 +151,44 @@ were unchanged. The simulation leaves out cache hits, numerical correctness and
 driver overhead. Its assumptions and per-profile regressions are in the JSON.
 Use fresh seeds and new workload profiles for further tuning. These cases are now
 known, and the private suite is unavailable.
+
+The same frozen policy was checked on two more seeds. All runs used 100 traces
+per profile and family. Each case compares p95 first-token latency with the same
+engine using FIFO admission. Negative numbers mean shorter waits.
+
+| Simulation seed | Mean change, Burst | Mean change, Pressure | Cases more than 10% slower |
+| --- | ---: | ---: | ---: |
+| 871201 | −5.97% | −5.01% | 95 / 3,600 |
+| 88723405 | −5.16% | −5.49% | 85 / 3,600 |
+| 60267314 | −5.01% | −5.07% | 126 / 3,600 |
+
+Reproduce any row with `python -m experiments.generalize --split holdout --seed SEED`.
+The three cost models share each trace, so these are 3,600 distinct traces across
+all three seeds. None of the simulated cases introduced a new latency guard failure.
+
+**Independent T4 check.** On [six synthetic traces](results/synthetic-t4.json)
+from seed 769351, all three variants matched the oracle on all 59 requests
+(1,932 tokens per variant). The optimized engine beat the stock baseline on the
+primary metric for each trace. Each variant ran once per trace, so these timings
+are diagnostic. Only two traces changed admission order relative to the FIFO
+control, which keeps the rest of the optimized engine identical.
+
+| Trace | Metric | FIFO admission | Short-job preference | Change |
+| --- | --- | ---: | ---: | ---: |
+| Burst, trickle | p95 time to first token | 3,180 ms | 2,664 ms | −16.2% |
+| Pressure, waves | p95 time to first token | 2,231 ms | 2,875 ms | +28.9% |
+| Pressure, waves | p95 worst steady-stream gap | 164 ms | 159 ms | −3.0% |
+
+Neither public workload triggered an admission bypass in any trial. The public
+speedups measure the full engine and cannot establish a benefit from this rule.
+
+**Where the policy breaks down.** The [sensitivity study](results/sensitivity.json)
+varies both the number of steady streams and the number protected per cycle.
+With four protected slots, the simulated steady-stream gap beat the reference in
+all 100 four-stream cases. With five steady streams it was worse in 98 of 100
+cases. Only the four-stream case matches the challenge's Pressure definition.
+This is a limit for deployments that need smooth streaming for more clients.
+To repeat the stress test, run `python -m experiments.sensitivity`.
 
 ## Submission check
 

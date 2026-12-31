@@ -1,0 +1,158 @@
+{
+  "engine_sha256": "1759038e727b4e89209605771fe8a9a95b7ebe43119d3ea629d49f27ff07d386",
+  "seed": 409324,
+  "samples_per_cohort": 100,
+  "method": "fixed-cost simulation, ratios versus reference, lower is better",
+  "profiles": [
+    {
+      "initial": 2,
+      "protected": 3,
+      "official_cohort_size": false,
+      "mean_ttft_ratio": 0.299867,
+      "mean_gap_ratio": 0.425439,
+      "p95_gap_ratio": 0.488372,
+      "mean_makespan_ratio": 0.609839,
+      "gap_worse_than_reference": 0
+    },
+    {
+      "initial": 2,
+      "protected": 4,
+      "official_cohort_size": false,
+      "mean_ttft_ratio": 0.32399,
+      "mean_gap_ratio": 0.499024,
+      "p95_gap_ratio": 0.56,
+      "mean_makespan_ratio": 0.609839,
+      "gap_worse_than_reference": 0
+    },
+    {
+      "initial": 2,
+      "protected": 5,
+      "official_cohort_size": false,
+      "mean_ttft_ratio": 0.380982,
+      "mean_gap_ratio": 0.487932,
+      "p95_gap_ratio": 0.618605,
+      "mean_makespan_ratio": 0.609839,
+      "gap_worse_than_reference": 0
+    },
+    {
+      "initial": 3,
+      "protected": 3,
+      "official_cohort_size": false,
+      "mean_ttft_ratio": 0.307386,
+      "mean_gap_ratio": 0.415569,
+      "p95_gap_ratio": 0.417544,
+      "mean_makespan_ratio": 0.609839,
+      "gap_worse_than_reference": 0
+    },
+    {
+      "initial": 3,
+      "protected": 4,
+      "official_cohort_size": false,
+      "mean_ttft_ratio": 0.332094,
+      "mean_gap_ratio": 0.488831,
+      "p95_gap_ratio": 0.491228,
+      "mean_makespan_ratio": 0.609839,
+      "gap_worse_than_reference": 0
+    },
+    {
+      "initial": 3,
+      "protected": 5,
+      "official_cohort_size": false,
+      "mean_ttft_ratio": 0.386639,
+      "mean_gap_ratio": 0.474831,
+      "p95_gap_ratio": 0.491228,
+      "mean_makespan_ratio": 0.609839,
+      "gap_worse_than_reference": 0
+    },
+    {
+      "initial": 4,
+      "protected": 3,
+      "official_cohort_size": true,
+      "mean_ttft_ratio": 0.31288,
+      "mean_gap_ratio": 2.986421,
+      "p95_gap_ratio": 4.150877,
+      "mean_makespan_ratio": 0.609839,
+      "gap_worse_than_reference": 96
+    },
+    {
+      "initial": 4,
+      "protected": 4,
+      "official_cohort_size": true,
+      "mean_ttft_ratio": 0.343932,
+      "mean_gap_ratio": 0.491228,
+      "p95_gap_ratio": 0.491228,
+      "mean_makespan_ratio": 0.609839,
+      "gap_worse_than_reference": 0
+    },
+    {
+      "initial": 4,
+      "protected": 5,
+      "official_cohort_size": true,
+      "mean_ttft_ratio": 0.407044,
+      "mean_gap_ratio": 0.477228,
+      "p95_gap_ratio": 0.491228,
+      "mean_makespan_ratio": 0.609839,
+      "gap_worse_than_reference": 0
+    },
+    {
+      "initial": 5,
+      "protected": 3,
+      "official_cohort_size": false,
+      "mean_ttft_ratio": 0.321617,
+      "mean_gap_ratio": 3.536631,
+      "p95_gap_ratio": 4.101754,
+      "mean_makespan_ratio": 0.609839,
+      "gap_worse_than_reference": 100
+    },
+    {
+      "initial": 5,
+      "protected": 4,
+      "official_cohort_size": false,
+      "mean_ttft_ratio": 0.351211,
+      "mean_gap_ratio": 2.920552,
+      "p95_gap_ratio": 4.150877,
+      "mean_makespan_ratio": 0.609839,
+      "gap_worse_than_reference": 98
+    },
+    {
+      "initial": 5,
+      "protected": 5,
+      "official_cohort_size": false,
+      "mean_ttft_ratio": 0.418758,
+      "mean_gap_ratio": 0.482337,
+      "p95_gap_ratio": 0.491228,
+      "mean_makespan_ratio": 0.609839,
+      "gap_worse_than_reference": 0
+    },
+    {
+      "initial": 6,
+      "protected": 3,
+      "official_cohort_size": false,
+      "mean_ttft_ratio": 0.324329,
+      "mean_gap_ratio": 3.780418,
+      "p95_gap_ratio": 4.150877,
+      "mean_makespan_ratio": 0.609839,
+      "gap_worse_than_reference": 100
+    },
+    {
+      "initial": 6,
+      "protected": 4,
+      "official_cohort_size": false,
+      "mean_ttft_ratio": 0.357783,
+      "mean_gap_ratio": 3.689874,
+      "p95_gap_ratio": 4.2,
+      "mean_makespan_ratio": 0.609839,
+      "gap_worse_than_reference": 100
+    },
+    {
+      "initial": 6,
+      "protected": 5,
+      "official_cohort_size": false,
+      "mean_ttft_ratio": 0.427302,
+      "mean_gap_ratio": 3.036487,
+      "p95_gap_ratio": 4.175439,
+      "mean_makespan_ratio": 0.609839,
+      "gap_worse_than_reference": 84
+    }
+  ]
+}
