@@ -18,6 +18,26 @@ p,small,.meta,.axis { color:var(--muted) }
 small { display:block; margin:2px 0 }
 #status { color:var(--gap); font-weight:600 }
 #status.current { color:var(--tick) }
+#overview { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin:18px 0 10px }
+#overview article { padding:10px 14px; border-left:3px solid var(--tick); background:color-mix(in srgb,var(--tick) 6%,transparent) }
+#overview strong { font-size:21px; line-height:1.45; letter-spacing:-.03em; display:block }
+#overview em { font:inherit; font-weight:700; color:var(--tick) }
+#focus { margin:10px 0 8px; gap:6px }
+#focus button { padding:6px 10px; background:none; font-size:13px; border-radius:5px; border:1px solid var(--line) }
+#focus button[aria-pressed=true] { color:var(--accent); background:var(--pale); border-color:var(--accent) }
+button:focus-visible, select:focus-visible { outline:3px solid var(--tick); outline-offset:2px }
+#counters { font-size:13px; margin:5px 0 10px }
+table { border-collapse:collapse; width:100%; text-align:right; margin-top:12px; font-size:14px }
+th,td { padding:6px 8px; border-top:1px solid var(--line) }
+th:first-child { text-align:left }
+thead { color:var(--muted) }
+tr.active { color:var(--accent); font-weight:650 }
+details { padding:12px 0; border-block:1px solid var(--line); margin-top:18px }
+summary { cursor:pointer; font-weight:650; color:var(--accent) }
+#paired p { margin-top:6px }
+#paired td span { white-space:nowrap }
+#paired small { font-weight:600 }
+.faster { color:var(--tick) } .slower { color:var(--gap) }
 select,button { font:inherit; color:inherit; cursor:pointer }
 select { background:Canvas; padding:8px 12px; border:1px solid var(--line); border-radius:6px }
 .compare { display:grid; grid-template-columns:repeat(3,1fr); margin:20px 0 8px; gap:8px }
@@ -29,7 +49,7 @@ b { font-size:clamp(19px,3vw,28px); display:block; letter-spacing:-.03em }
 .legend .commit::before { width:2px; height:14px; background:var(--tick) }
 .legend .long::before { background:var(--gap) }
 #chart { margin-top:8px }
-.row { width:100%; border:0; border-bottom:1px solid var(--line); background:none;
+.row { box-sizing:border-box; width:100%; border:0; border-bottom:1px solid var(--line); background:none;
   padding:5px 8px; flex-wrap:nowrap; text-align:left; min-height:34px }
 button.row:hover { background:var(--pale) }
 .key { width:39px; font-weight:600 }
@@ -45,6 +65,11 @@ button.row:hover { background:var(--pale) }
 #detail h2 { margin:0 0 5px }
 footer { font-size:13px; color:var(--muted); margin-top:15px }
 @media(max-width:600px) {
+  #overview { grid-template-columns:1fr; gap:5px }
+  #overview article { padding:6px 10px } #overview strong { font-size:18px }
+  #focus button { flex:1; padding:5px; font-size:12px; min-height:44px }
+  th,td { padding:5px 2px } table { font-size:11px }
+  #detail { padding:10px 6px }
   .compare { gap:4px } .compare button { padding:8px 5px; font-size:13px }
   .compare small { font-size:11px } b { font-size:17px }
   .row { padding:6px 2px; gap:6px; min-height:43px } .key { width:28px } .value { min-width:54px; font-size:11px }
@@ -59,14 +84,27 @@ footer { font-size:13px; color:var(--muted); margin-top:15px }
   </nav>
 </header>
 <main>
+  <section id="overview" aria-label="Median performance over three public trials"></section>
   <h2 id="metric"></h2>
   <p>Choose a variant to inspect its commits. Each value is from the selected trial.</p>
   <div class="compare" id="variants" role="group" aria-label="Engine variant"></div>
+  <p id="counters"></p>
   <div class="meta"><h2 id="heading">Token arrivals</h2>
     <div class="legend"><span>First-token wait</span><span class="commit">Commit</span><span class="long">Longest pause</span></div>
   </div>
+  <nav id="focus" aria-label="Jump to a request"></nav>
   <div id="chart" role="group" aria-label="Select a request"></div>
   <section id="detail" aria-live="polite"></section>
+  <details id="paired" hidden>
+    <summary>Independent T4 check · previous vs current scheduler</summary>
+    <p>Each pair shows previous → current in milliseconds, using medians of three runs.
+       Negative changes mean less waiting. These synthetic traces are separate from public practice.</p>
+    <table aria-label="Synthetic workloads by scheduler">
+      <thead><tr><th scope="col">Trace</th><th scope="col">p95 first token</th>
+        <th scope="col">Longest pause, all</th><th scope="col">p95 steady gap</th></tr></thead>
+      <tbody id="pairs"></tbody>
+    </table>
+  </details>
 </main>
 <footer id="footer"></footer>
 <script>
@@ -74,9 +112,32 @@ const data = /* DATA */;
 const get = id => document.getElementById(id);
 const ms = x => Math.round(x).toLocaleString("en-US") + " ms";
 const names = {baseline:"Baseline", ablation:"Ablation", optimized:"Optimized"};
-let variant = "optimized", selected;
+let variant = "optimized", selected, lens = "primary";
 get("status").textContent = [data.current ? "Source hashes match" : "Historical run", data.gpu, "Public practice"].join("  ·  ");
 if (data.current) get("status").className = "current";
+
+function headline(label, scores, field) {
+  const a = scores.baseline[field], b = scores.optimized[field];
+  return `<article>${label}<strong>${ms(a)} → ${ms(b)} <em>· ${(a/b).toFixed(2)}×</em></strong>
+    <small>Baseline → optimized · median of 3 trials</small></article>`;
+}
+get("overview").innerHTML = headline("Burst · p95 first token", data.summary.burst, "p95_ttft_ms")
+  + headline("Pressure · p95 steady gap", data.summary.pressure, "p95_worst_gap_ms");
+
+if (data.comparison) {
+  const cell = pair => {
+    if (!pair) return "<td>—</td>";
+    const [a,b] = pair;
+    const change = a > 0 ? Number(((b/a-1)*100).toFixed(1)) : null;
+    const direction = change < 0 ? "faster" : change > 0 ? "slower" : "";
+    const delta = change === null ? "—" : (change > 0 ? "+" : "") + change.toFixed(1) + "%";
+    return `<td><span>${Math.round(a)} →</span> ${Math.round(b)}<small class="${direction}">${delta}</small></td>`;
+  };
+  get("pairs").innerHTML = data.comparison.map(r =>
+    `<tr><th scope="row">${r.family === "burst" ? "Burst" : "Pressure"} · ${r.profile}
+      <small>${r.requests} requests</small></th>${cell(r.ttft)}${cell(r.gap)}${cell(r.steady)}</tr>`).join("");
+  get("paired").hidden = false;
+}
 
 function draw() {
   const pressure = get("family").value === "pressure";
@@ -87,9 +148,19 @@ function draw() {
   const pct = t => 100 * t / axisMax + "%";
   const candidates = run.rows.filter(r => !pressure || r.steady);
   const field = pressure ? "gap" : "ttft";
-  const focus = selected || candidates.reduce((a,b) => a[field] >= b[field] ? a : b).id;
+  const worst = (rows,k) => rows.reduce((a,b) => a[k] >= b[k] ? a : b);
+  const picks = {primary:["Practice p95",worst(candidates,field)]};
+  if (pressure) picks.late = ["Longest delayed pause",worst(run.rows.filter(r => !r.steady),"gap")];
+  picks.all = ["Longest pause overall",worst(run.rows,"gap")];
+  const focus = selected || picks[lens][1].id;
+  get("focus").innerHTML = Object.entries(picks).map(([k,[label,row]]) =>
+    `<button data-lens="${k}" aria-pressed="${!selected && k === lens}">${label} · ${row.id}</button>`).join("");
   get("metric").textContent = pressure ? "Steady streams · p95 longest pause" : "All requests · p95 time to first token";
   get("heading").textContent = names[variant] + " token arrivals";
+  const counterLabels = {prefill_chunks:"prompt chunks run",reused_chunks:"chunks reused",decodes:"decodes",
+                         carried_chunks:"early prompt decisions",overdue_decodes:"overdue decodes"};
+  get("counters").textContent = Object.entries(run.counters).map(([k,v]) => v + " " + counterLabels[k]).join("  ·  ")
+    || "No scheduler counters recorded for this run.";
   get("variants").innerHTML = Object.entries(names).map(([v, name]) =>
     `<button data-variant="${v}" aria-pressed="${v === variant}">${name}
       <b>${ms(trial[v].scores[key])}</b><small>${ms(trial[v].scores.makespan_ms)} total</small></button>`).join("");
@@ -110,13 +181,29 @@ function draw() {
   get("detail").innerHTML = `<h2>${r.id} · ${role} · ${r.prompt} in / ${r.times.length} out</h2>
     <p>Released at ${ms(r.at)} · First commit at ${ms(r.times[0])} · Last commit at ${ms(r.times.at(-1))}</p>
     Longest pause <strong>${r.gap.toFixed(2)} ms</strong> between tokens ${r.token} and ${r.token + 1}
-    (${r.times[r.token-1].toFixed(2)} to ${r.times[r.token].toFixed(2)} ms).`;
+    (${r.times[r.token-1].toFixed(2)} to ${r.times[r.token].toFixed(2)} ms).
+    <table aria-label="Same request across variants">
+      <thead><tr><th scope="col">${r.id}</th><th scope="col">First wait</th><th scope="col">Tokens 1 → 2</th><th scope="col">Max gap</th></tr></thead>
+      <tbody>${Object.entries(names).map(([v,name]) => {
+        const row = trial[v].rows.find(item => item.id === focus);
+        return `<tr class="${variant === v ? "active" : ""}"><th scope="row">${name}</th>
+                <td>${ms(row.ttft)}</td><td>${ms(row.times[1]-row.times[0])}</td><td>${ms(row.gap)}</td></tr>`;
+      }).join("")}</tbody>
+    </table>`;
   get("footer").textContent = "Peak allocation " + run.peak.toFixed(1) + " MiB. " +
     (pressure ? "Only s0–s3 count toward the steady-stream gap. Each variant triggers its own delayed arrivals. " : "") +
     "The time scale is shared across variants. All request outputs match the saved baseline.";
 }
 get("trial").onchange = draw;
-get("family").onchange = () => { selected = undefined; draw(); };
+get("family").onchange = () => { selected = undefined; lens = "primary"; draw(); };
+get("focus").onclick = e => {
+  const button = e.target.closest("button");
+  if (!button) return;
+  selected = undefined;
+  lens = button.dataset.lens;
+  draw();
+  get("focus").querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+};
 get("variants").onclick = e => {
   const button = e.target.closest("button");
   if (!button) return;

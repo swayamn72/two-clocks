@@ -130,11 +130,13 @@ def test_save_is_atomic_on_error(tmp_path):
 def test_viewer_uses_individual_trials(data):
     from experiments.view_trace import view_data
     view = view_data(data)
+    assert view["summary"] == data["summary"]
     for family, runs in view["workloads"].items():
         assert len(runs) == 3
         for i, variants in enumerate(runs):
             for name in validate.VARIANTS:
                 trial = data["workloads"][family][name]["trials"][i]
+                assert all(trial["counters"][k] == v for k, v in variants[name]["counters"].items())
                 rows = variants[name]["rows"]
                 for row in rows:
                     times = trial["commit_ms"][row["id"]]
@@ -147,6 +149,27 @@ def test_viewer_uses_individual_trials(data):
                     assert max(r["gap"] for r in rows if r["steady"]) == scores["p95_worst_gap_ms"]
 
 
+def test_viewer_drops_invalid_counters(data):
+    from experiments.view_trace import view_data
+    data["workloads"]["pressure"]["optimized"]["trials"][0]["counters"] = dict(
+        carried_chunks="1", overdue_decodes=-5, decodes=32, extra=100)
+    assert view_data(data)["workloads"]["pressure"][0]["optimized"]["counters"] == {"decodes": 32}
+
+
+def test_rehearsal_uses_selected_trial(data):
+    from experiments.rehearse import prompts
+    from experiments.view_trace import view_data
+    view = view_data(data)
+    for i in range(3):
+        questions = prompts(view, i)
+        burst = view["workloads"]["burst"][i]["optimized"]
+        pressure = view["workloads"]["pressure"][i]["optimized"]
+        assert f"{burst['scores']['p95_ttft_ms']:.2f}" in questions[0][1]
+        assert f"{pressure['scores']['p95_worst_gap_ms']:.2f}" in questions[1][1]
+        gap = max(r["gap"] for r in pressure["rows"] if not r["steady"])
+        assert f"{gap:.2f}" in questions[3][1]
+
+
 def test_preflight_reports_multiple_blockers(tmp_path, data):
     from experiments.preflight import check_files
     data.pop("engine_sha256", None)
@@ -156,3 +179,5 @@ def test_preflight_reports_multiple_blockers(tmp_path, data):
     assert any("stale" in problem for problem in issues)
     (tmp_path / "report.pdf").write_text("not a PDF")
     assert any("PDF header" in problem for problem in check_files(tmp_path))
+    validate.save({"environment": data["environment"]}, tmp_path / "results/fairness-t4.json")
+    assert any("Scheduler comparison" in problem for problem in check_files(tmp_path))

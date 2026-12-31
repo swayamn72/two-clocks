@@ -8,25 +8,24 @@ and uses CUDA graphs between attention calls. The judge entry point is
 [`make_engine`](submission.py).
 
 [Open the T4 notebook](https://colab.research.google.com/github/swayamn72/two-clocks/blob/main/colab_t4.ipynb) ·
-[Inspect the scheduler](twoclocks/scheduler.py) · [Run the live check](#live-check)
+[Inspect the scheduler](twoclocks/scheduler.py) · [Run the live check](#live-check) ·
+[Rehearse the demo](docs/rehearsal.md)
 
 ## Results
 
 <!-- results:begin -->
 Public practice traces on a Tesla T4, from [results/practice.json](results/practice.json).
 
-> **Historical run.** These measurements predate the current engine or benchmark. Rerun on a Colab T4 before attributing them to this revision.
-
 Times are medians of three trials. Memory is the highest peak, and exactness is the lowest request match rate. Speedup compares baseline with optimized.
 
 | Metric | Baseline | Ablation | Optimized | Speedup |
 | --- | ---: | ---: | ---: | ---: |
-| Burst p95 time to first token | 8,115 ms | 4,385 ms | 3,014 ms | 2.69x |
-| Burst makespan | 11,320 ms | 6,593 ms | 6,400 ms | 1.77x |
-| Pressure p95 worst token gap | 405 ms | 199 ms | 149 ms | 2.72x |
-| Pressure p95 time to first token | 11,744 ms | 7,287 ms | 6,625 ms | 1.77x |
-| Pressure makespan | 13,095 ms | 8,429 ms | 8,042 ms | 1.63x |
-| Burst peak allocated memory | 3,071.0 MiB | 3,089.4 MiB | 3,089.7 MiB | |
+| Burst p95 time to first token | 8,378 ms | 4,405 ms | 3,251 ms | 2.58x |
+| Burst makespan | 11,584 ms | 6,623 ms | 6,834 ms | 1.70x |
+| Pressure p95 worst token gap | 424 ms | 191 ms | 158 ms | 2.68x |
+| Pressure p95 time to first token | 12,041 ms | 7,150 ms | 7,162 ms | 1.68x |
+| Pressure makespan | 13,398 ms | 8,270 ms | 8,365 ms | 1.60x |
+| Burst peak allocated memory | 3,071.0 MiB | 3,089.4 MiB | 3,090.4 MiB | |
 | Burst exact requests | 100% | 100% | 100% | |
 | Pressure peak allocated memory | 3,084.4 MiB | 3,174.2 MiB | 3,174.2 MiB | |
 | Pressure exact requests | 100% | 100% | 100% | |
@@ -69,7 +68,13 @@ Run `python -m experiments.view_trace` and open `two-clocks.html` locally. The
 offline viewer compares all three variants on one time scale. Choose a trial
 and select a request to inspect both timestamps around its longest pause.
 The initial selection identifies the request that sets the public p95 for that
-trial. The viewer also accepts a path to a downloaded practice JSON file.
+trial. Select **Longest delayed pause** to inspect later arrivals. The detail
+table compares one request across variants, including the wait between its first
+two tokens. The cards at the top use three-trial medians. The rest of the page
+shows individual trials. Set `DOWNLOAD_VIEWER = True` in Colab to download
+the viewer alongside a new run, or pass the downloaded JSON path to the command.
+The local viewer also loads the verified scheduler comparison when present.
+With custom inputs, use `python -m experiments.view_trace practice.json --fairness fairness-t4.json`.
 
 ## Design
 
@@ -121,6 +126,10 @@ It checks all tokens, prints host commit timestamps and shows the launches surro
 the largest observed pause. Compare that interval with `TwoClockPolicy._background`
 and `TwoClocksEngine._commit`. A launch can precede its host commit.
 
+For timed practice with saved data, run `python -m experiments.rehearse --trial 2`.
+The [five-minute drill](docs/rehearsal.md) includes an offline walkthrough and a
+checklist for running the fresh mini-traces with the judges.
+
 ## Additional checks
 
 ```bash
@@ -144,6 +153,37 @@ the scheduler at [2f40445](https://github.com/swayamn72/two-clocks/tree/2f404453
 The control retains the 48-launch threshold and starts rounds immediately.
 Both variants use the same model, forward, cache, queue and commit path.
 
+**Measured on a T4.** The [54 independent trials](results/fairness-t4.json)
+compare the stock baseline, previous scheduler and current scheduler on six
+new traces from seed 356608219. Each pass through all six covers 55 requests
+and 1,099 output tokens. All variants matched the isolated oracle in every
+trial. The table compares the two schedulers using medians of three trials
+per trace. The longest pause across all requests includes late arrivals.
+
+| Trace | Requests | p95 first token, previous → current | Longest pause, previous → current | p95 steady gap, previous → current |
+| --- | ---: | ---: | ---: | ---: |
+| Burst, light | 4 | 837 → 843 ms | 124 → 126 ms | — |
+| Burst, crowded | 11 | 2,788 → 2,797 ms | 1,241 → 899 ms | — |
+| Burst, mixed | 7 | 467 → 431 ms | 149 → 139 ms | — |
+| Pressure, light | 5 | 1,163 → 1,056 ms | 128 → 129 ms | 128 → 129 ms |
+| Pressure, crowded | 16 | 8,075 → 7,777 ms | 1,257 → 913 ms | 163 → 167 ms |
+| Pressure, mixed | 12 | 625 → 624 ms | 867 → 847 ms | 154 → 153 ms |
+
+The largest gains were in crowded queues. The longest pauses fell by 27.6%
+and 27.4%. The steady gap rose 2.3% on crowded Pressure. Light Pressure's
+first-token time improved by 9.2%, while light Burst's increased 0.7%.
+The three light Burst trials overlapped in timing. Six traces do not establish
+how often the policy will win on unknown inputs.
+
+**A remaining delay.** In the public Pressure run, the median pause between
+the first two tokens of delayed request `p0` was 895 ms, versus 172 ms for
+the stock baseline. Each optimized trial recorded 16 overdue decodes.
+Look at `TwoClockPolicy._background` and select `p0` in the viewer to compare
+the first-token wait with the next pause. The corresponding pause was 1,161 ms
+in the [earlier public run](https://github.com/swayamn72/two-clocks/blob/2f40445333f381d9ac712651467dca3252f40916/results/practice.json).
+These two public experiments ran at different times. The paired trials above
+provide the closer comparison between scheduler revisions.
+
 Run `python -m experiments.fairness` for the
 [paired simulation](results/fairness-simulation.json). Six groups of 100 fresh
 traces each use three cost models. Relative to the previous scheduler, the
@@ -151,9 +191,12 @@ mean ratio of the longest pause across **all** requests fell by 27% on crowded
 Burst and 30% on crowded Pressure. Mean p95 first-token ratios rose by 1.2%
 and 2.0% respectively. On light workloads they fell by 2.7% and 3.6%.
 39 of the 1,800 comparisons had more than a 10% increase in first-token time.
+Repeating the frozen comparison with `--seed 673501539` and `--seed 377380989`
+also passed. Across all three seeds, the crowded groups' longest pauses dropped
+by 27–30% on average with a 1.2–2.5% increase in mean p95 first-token ratios.
 These checks omit GPU execution, cache hits and token correctness.
 
-For a T4 comparison, run
+For a T4 comparison, set `RUN_FAIRNESS = True` in the Colab notebook or run
 `python -m experiments.fairness --gpu --out results/local-fairness.json`.
 The runner rotates variant order and measures each variant three times per
 case. Check the saved timings, releases, regenerated input hashes and token
@@ -221,6 +264,6 @@ To repeat the stress test, run `python -m experiments.sensitivity`.
 
 Run `python -m experiments.preflight` in the Git checkout after committing the
 measurements, regenerated README and timeline, and team-written `report.pdf`.
-It checks required paths, the PDF header, raw evidence, source hashes and the
+It checks required paths, the PDF header, public and paired evidence, source hashes and the
 working tree. A successful check prints the full local SHA. Check report content,
 page count and public visibility separately.

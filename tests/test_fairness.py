@@ -66,3 +66,22 @@ def test_raw_evidence_checks_tokens_and_recomputes_all_stream_pauses():
     trials["previous"][1]["token_ids"] = {"j": [6, 3, 4]}
     with pytest.raises(ValueError, match="differs from baseline"):
         summary(trials, trace, "demo")
+
+
+def test_paired_view_uses_verified_medians():
+    import json
+    from practice.common import ROOT, benchmark_sha256, engine_sha256
+    from experiments.view_trace import comparison_rows
+    data = json.loads((ROOT / "results/fairness-t4.json").read_text(encoding="utf-8"))
+    # Check historical numbers even while developing a new engine. Preflight
+    # enforces matching hashes on the actual files before publication.
+    data.update(engine_sha256=engine_sha256(), benchmark_sha256=benchmark_sha256())
+    rows = comparison_rows(data)
+    assert len(rows) == 6
+    for case, row in zip(data["cases"], rows):
+        names = ("previous", "optimized")
+        assert row["gap"] == [case["summary"][v]["max_gap_ms"] for v in names]
+        assert bool(row["steady"]) == (row["family"] == "pressure")
+    data["cases"][-1]["summary"]["previous"]["max_gap_ms"] += 1
+    with pytest.raises(ValueError, match="summary mismatch"):
+        comparison_rows(data)

@@ -28,6 +28,13 @@ def check_files(root: Path):
                 problems.append("Refresh the README and timeline with python -m experiments.readme_results")
         except (ValueError, KeyError, IndexError, TypeError, OSError) as error:
             problems.append(f"Public evidence check failed: {error}")
+    paired = root / "results/fairness-t4.json"
+    if paired.is_file():
+        from experiments.fairness import verify
+        try:
+            verify(json.loads(paired.read_text(encoding="utf-8")))
+        except (ValueError, KeyError, IndexError, TypeError, OSError) as error:
+            problems.append(f"Scheduler comparison check failed: {error}")
     return problems
 
 
