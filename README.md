@@ -15,17 +15,15 @@ and uses CUDA graphs between attention calls. The judge entry point is
 <!-- results:begin -->
 Public practice traces on a Tesla T4, from [results/practice.json](results/practice.json).
 
-> **Historical run.** These measurements predate the current engine or benchmark. Rerun on a Colab T4 before attributing them to this revision.
-
 Times are medians of three trials. Memory is the highest peak, and exactness is the lowest request match rate. Speedup compares baseline with optimized.
 
 | Metric | Baseline | Ablation | Optimized | Speedup |
 | --- | ---: | ---: | ---: | ---: |
-| Burst p95 time to first token | 8,269 ms | 4,249 ms | 3,018 ms | 2.74x |
-| Burst makespan | 11,574 ms | 6,405 ms | 6,381 ms | 1.81x |
-| Pressure p95 worst token gap | 420 ms | 184 ms | 147 ms | 2.87x |
-| Pressure p95 time to first token | 12,102 ms | 6,863 ms | 6,197 ms | 1.95x |
-| Pressure makespan | 13,460 ms | 7,945 ms | 7,947 ms | 1.69x |
+| Burst p95 time to first token | 8,212 ms | 4,484 ms | 3,162 ms | 2.60x |
+| Burst makespan | 11,569 ms | 6,719 ms | 6,654 ms | 1.74x |
+| Pressure p95 worst token gap | 401 ms | 190 ms | 165 ms | 2.43x |
+| Pressure p95 time to first token | 12,096 ms | 7,114 ms | 7,063 ms | 1.71x |
+| Pressure makespan | 13,475 ms | 8,231 ms | 8,549 ms | 1.58x |
 | Burst peak allocated memory | 3,071.0 MiB | 3,089.4 MiB | 3,089.7 MiB | |
 | Burst exact requests | 100% | 100% | 100% | |
 | Pressure peak allocated memory | 3,084.4 MiB | 3,174.2 MiB | 3,174.2 MiB | |
