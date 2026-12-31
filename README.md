@@ -15,6 +15,8 @@ and uses CUDA graphs between attention calls. The judge entry point is
 <!-- results:begin -->
 Public practice traces on a Tesla T4, from [results/practice.json](results/practice.json).
 
+> **Historical run.** These measurements predate the current engine or benchmark. Rerun on a Colab T4 before attributing them to this revision.
+
 Times are medians of three trials. Memory is the highest peak, and exactness is the lowest request match rate. Speedup compares baseline with optimized.
 
 | Metric | Baseline | Ablation | Optimized | Speedup |
@@ -74,8 +76,8 @@ trial. The viewer also accepts a path to a downloaded practice JSON file.
 ### One scheduling cycle
 
 1. Admit up to eight requests. Keep FIFO when everyone fits. Under backlog a job can pass the oldest waiting request only if its estimated work is at most half as large. Once eight other admissions have passed since it arrived, a request at the front can no longer be skipped.
-2. Give each of the four oldest decoding streams one token. With fewer streams, more of the cycle is available for prompt work.
-3. Spend the remaining budget on 128-token chunks. Prefer the oldest prompt, switching to the shortest remaining prompt when the queue is backed up. A decoder outside the protected group becomes eligible for the next spare slot after 48 launches. The longest-waiting eligible decoder goes first.
+2. At a cycle boundary, check how recently the ready decoders ran. With one to three ready, the scheduler can start another prompt chunk while every decoder has waited fewer than `4 − ready_count` launches. Otherwise, start the round and give each of the four oldest decoding streams one token.
+3. Spend the remaining budget on 128-token chunks. Prefer the oldest prompt, switching to the shortest remaining prompt when the queue is backed up. A decoder outside the protected group becomes eligible for the next spare slot after 32 launches. The longest-waiting eligible decoder goes first. This is an eligibility threshold, not a hard latency bound.
 4. Commit each token when its device-to-host copy completes. The next decode can use the GPU token while the host catches up.
 
 The scheduler sees only work that has arrived. It uses admission order, remaining work,
@@ -135,7 +137,32 @@ python -m experiments.simulate               # fixed-cost scheduling simulation
 Install pytest separately to run the tests. The adapter itself needs only the supplied
 T4 environment. Simulated timings and single-trial checks are diagnostics.
 
-### Testing beyond the public workloads
+### Comparing scheduler revisions
+
+[The fairness experiment](experiments/fairness.py) compares this policy with
+the scheduler at [2f40445](https://github.com/swayamn72/two-clocks/tree/2f40445333f381d9ac712651467dca3252f40916).
+The control retains the 48-launch threshold and starts rounds immediately.
+Both variants use the same model, forward, cache, queue and commit path.
+
+Run `python -m experiments.fairness` for the
+[paired simulation](results/fairness-simulation.json). Six groups of 100 fresh
+traces each use three cost models. Relative to the previous scheduler, the
+mean ratio of the longest pause across **all** requests fell by 27% on crowded
+Burst and 30% on crowded Pressure. Mean p95 first-token ratios rose by 1.2%
+and 2.0% respectively. On light workloads they fell by 2.7% and 3.6%.
+39 of the 1,800 comparisons had more than a 10% increase in first-token time.
+These checks omit GPU execution, cache hits and token correctness.
+
+For a T4 comparison, run
+`python -m experiments.fairness --gpu --out results/local-fairness.json`.
+The runner rotates variant order and measures each variant three times per
+case. Check the saved timings, releases, regenerated input hashes and token
+agreement with `python -m experiments.fairness --verify results/local-fairness.json`.
+
+### Earlier experiments on admission order
+
+The following studies used [revision 2f40445](https://github.com/swayamn72/two-clocks/tree/2f40445333f381d9ac712651467dca3252f40916).
+Use that checkout for the commands below. They predate the revised scheduler.
 
 The [synthetic generator](experiments/workloads.py) builds opaque IDs, token sequences
 and release schedules without reading the public prompts. Development used random

@@ -120,6 +120,9 @@ class TwoClocksEngine:
             self.active.append(Stream(request, self.admissions - 1))
             self.counters["admission_bypasses"] = self.queue.bypasses
         stream = self.policy.choose(self.active, len(self.queue))
+        if isinstance(self.policy, TwoClockPolicy):
+            self.counters["carried_chunks"] = self.policy.carried_chunks
+            self.counters["overdue_decodes"] = self.policy.overdue_decodes
         if stream is not None:
             self.clock += 1
             if stream.prefill_left:

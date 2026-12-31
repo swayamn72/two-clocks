@@ -61,6 +61,10 @@ class TwoClockPolicy:
     When requests are queued behind a full active set, a slot is worth more
     than a new token, so spare decode goes to the stream closest to finishing.
 
+    At a cycle boundary a newly started decoder may have used only a fraction
+    of its wait budget. Fill the slack with prompt chunks while every decoder
+    is still fresh. Never extend a round already in progress.
+
     A decoding stream outside the protected set that got no token for `patience`
     forwards takes the next spare slot, ahead of prefill. It replaces a background
     forward, so the pause of the protected streams does not grow.
@@ -69,7 +73,9 @@ class TwoClockPolicy:
     CHUNK_COST = 1.4            # one prefill chunk in decodes, measured on a T4
 
     def __init__(self, protected=4, quiet=5.5, busy=6.9, crowd=7, shortest_first=True,
-                 patience=48, prefer_short=True):
+                 patience=32, prefer_short=True, carry=True):
+        self.carry = carry
+        self.carried_chunks = self.overdue_decodes = 0
         self.prefer_short = prefer_short
         self.shortest_first = shortest_first
         self.protected, self.quiet, self.busy, self.crowd = protected, quiet, busy, crowd
@@ -84,6 +90,18 @@ class TwoClockPolicy:
         return s
 
     def _next(self, streams, queued):
+        if self.carry and not self.cycle and not self.spare:
+            # Bound extra prompt work by the age of the oldest waiting token.
+            # One slot per decoder leaves room for at most three chunks.
+            ready = [s for s in streams if not s.prefill_left and s.tokens_left > 0]
+            if 0 < len(ready) < self.protected:
+                room = self.protected - len(ready)
+                if all(self.now - s.last_launch < room for s in ready):
+                    prompt = min((s for s in streams if s.prefill_left),
+                                 key=lambda s: s.admitted, default=None)
+                    if prompt is not None:
+                        self.carried_chunks += 1
+                        return prompt
         while True:
             while self.cycle:
                 s = self.cycle.pop(0)
@@ -108,6 +126,7 @@ class TwoClockPolicy:
         overdue = [s for s in streams if s.prefill_left == 0 and s.tokens_left > 0
                    and s not in self.guarded and self.now - s.last_launch >= self.patience]
         if overdue:
+            self.overdue_decodes += 1
             return min(overdue, key=lambda s: (s.last_launch, s.admitted))
         prefill = [s for s in streams if s.prefill_left]
         if prefill:
