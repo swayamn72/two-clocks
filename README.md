@@ -141,6 +141,7 @@ python -m experiments.check_gpu              # official canary and forward costs
 python -m experiments.batching_numerics      # sensitivity to batching
 python -m experiments.final_chunk_logits     # sensitivity to logit projection shape
 python -m experiments.simulate               # fixed-cost scheduling simulation
+python -m experiments.launch_order_check     # infer launch order from practice.json, CPU only
 ```
 
 Install pytest separately to run the tests. The adapter itself needs only the supplied
